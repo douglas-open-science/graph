@@ -1,13 +1,26 @@
 import { QuartzComponent, QuartzComponentConstructor, QuartzComponentProps } from "./types"
+import { pathToRoot } from "../util/path"
 import { classNames } from "../util/lang"
 
-const LogoTitle: QuartzComponent = ({ cfg, displayClass }: QuartzComponentProps) => {
+const LogoTitle: QuartzComponent = ({ fileData, cfg, displayClass }: QuartzComponentProps) => {
   const title = cfg?.pageTitle ?? "Untitled"
+// Detects `npx quartz build --serve` at build time
+  const isLocalServe = process.argv.includes("--serve")
+
+  // Extracts "/project-repo/" from cfg.baseUrl for production
+  const basePath = cfg.baseUrl?.includes("/")
+    ? "/" + cfg.baseUrl.split("/").slice(1).join("/") + "/"
+    : "/"
+
+  // Extracts the logo image file path
+  const logoPath_light = pathToRoot(fileData.slug!) + "/static/odg_logo_no_bg.PNG"
+  const logoPath_dark = pathToRoot(fileData.slug!) + "/static/odg_logo_no_bg_dark.PNG"
+  const homeUrl = isLocalServe ? "/" : basePath
   return (
     <h1 class={classNames(displayClass, "logo-title")}>
-      <a href="/">
-        <img src="/os_logo_no_bg.PNG" alt="Logo" class="logo-light" />
-        <img src="/os_logo_no_bg_dark.PNG" alt="Logo" class="logo-dark" />
+      <a href={homeUrl}>
+        <img src={logoPath_light} alt="Logo" class="logo-light" />
+        <img src={logoPath_dark} alt="Logo" class="logo-dark" />
         {/* <span>{title}</span> */}
       </a>
     </h1>
