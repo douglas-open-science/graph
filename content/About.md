@@ -1,5 +1,6 @@
 ---
 title: About
+draft: true
 aliases:
   - about
 description: "Explanation of rationale and design of Open Neuroscience Graph"
