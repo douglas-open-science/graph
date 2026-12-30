@@ -1,0 +1,112 @@
+name: Link Existing Sub-Issue from Command
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  link-sub-issue:
+    # Ignore bots, PR comments, and edits; only run on /sub-issue commands
+    if: >
+      github.event.issue.pull_request == null &&
+      github.event.comment.user.type != 'Bot' &&
+      startsWith(github.event.comment.body, '/sub-issue ')
+
+    steps:
+      - name: Check permissions (require parent issue ownership or maintainer status)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PARENT_NUMBER: ${{ github.event.issue.number }}
+          PARENT_AUTHOR: ${{ github.event.issue.user.login }}
+          AUTHOR: ${{ github.event.comment.user.login }}
+          ASSOC: ${{ github.event.comment.author_association }}
+        run: |
+          set -euo pipefail
+
+          IS_PARENT_AUTHOR="false"
+          if [[ "$AUTHOR" == "$PARENT_AUTHOR" ]]; then
+            IS_PARENT_AUTHOR="true"
+          fi
+
+          IS_MAINTAINER="false"
+          case "$ASSOC" in
+            OWNER|MEMBER|COLLABORATOR)
+              IS_MAINTAINER="true"
+              ;;
+          esac
+
+          # Optional stricter check via Collaborators API (uncomment if you need
+          # exact "maintain"/"admin" role detection and your token allows it):
+          # PERM="$(gh api "repos/${REPO}/collaborators/${AUTHOR}/permission" --jq '.permission' 2>/dev/null || echo "")"
+          # if [[ "$PERM" == "admin" || "$PERM" == "maintain" ]]; then
+          #   IS_MAINTAINER="true"
+          # fi
+
+          if [[ "$IS_PARENT_AUTHOR" != "true" && "$IS_MAINTAINER" != "true" ]]; then
+            gh issue comment "$PARENT_NUMBER" \
+              --body "@${AUTHOR}: Only the author of #${PARENT_NUMBER} or a repository maintainer can run \`/sub-issue\` here."
+            exit 1
+          fi
+
+      - name: Parse child issue number and link sub-issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PARENT_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          AUTHOR: ${{ github.event.comment.user.login }}
+        run: |
+          set -euo pipefail
+
+          # Grab the first token after "/sub-issue " and strip any leading "#"
+          RAW_ARG="$(echo "${COMMENT_BODY#/sub-issue }" | awk '{print $1}')"
+          CHILD_NUMBER="${RAW_ARG#\#}"
+
+          # Validate it is a positive integer
+          if ! [[ "$CHILD_NUMBER" =~ ^[0-9]+$ ]]; then
+            gh issue comment "$PARENT_NUMBER" \
+              --body "@${AUTHOR}: Please provide a valid issue number, e.g. \`/sub-issue #123\`."
+            exit 1
+          fi
+
+          if [[ "$CHILD_NUMBER" == "$PARENT_NUMBER" ]]; then
+            gh issue comment "$PARENT_NUMBER" \
+              --body "@${AUTHOR}: An issue cannot be linked as a sub-issue of itself."
+            exit 1
+          fi
+
+          # Fetch the child issue's info
+          CHILD_JSON="$(gh api "repos/${REPO}/issues/${CHILD_NUMBER}" 2>/dev/null || true)"
+          CHILD_ID="$(echo "$CHILD_JSON" | jq -r '.id // empty')"
+          IS_PR="$(echo "$CHILD_JSON" | jq -r 'if .pull_request != null then "true" else "false" end')"
+
+          if [[ -z "$CHILD_ID" ]]; then
+            gh issue comment "$PARENT_NUMBER" \
+              --body "@${AUTHOR}: Could not find issue #${CHILD_NUMBER}."
+            exit 1
+          fi
+
+          if [[ "$IS_PR" == "true" ]]; then
+            gh issue comment "$PARENT_NUMBER" \
+              --body "@${AUTHOR}: #${CHILD_NUMBER} is a pull request, not an issue—only issues can be linked as sub-issues."
+            exit 1
+          fi
+
+          # Link child issue as a sub-issue of parent issue; capture any API failure
+          ERR_FILE="$(mktemp)"
+          if ! gh api -X POST "repos/${REPO}/issues/${PARENT_NUMBER}/sub_issues" \
+            -F sub_issue_id="$CHILD_ID" 2>"$ERR_FILE"; then
+            API_MSG="$(head -n 1 "$ERR_FILE" | tr -d '\r')"
+            rm -f "$ERR_FILE"
+            gh issue comment "$PARENT_NUMBER" \
+              --body "@${AUTHOR}: Couldn't link #${CHILD_NUMBER} as a sub-issue of #${PARENT_NUMBER} (it may already be linked, or sub-issues may be disabled). Details: \`${API_MSG}\`"
+            exit 1
+          fi
+          rm -f "$ERR_FILE"
+
+          gh issue comment "$PARENT_NUMBER" \
+            --body "Linked #${CHILD_NUMBER} as a sub-issue of #${PARENT_NUMBER} (requested by @${AUTHOR})."
