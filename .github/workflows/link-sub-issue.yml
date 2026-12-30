@@ -9,6 +9,7 @@ permissions:
 
 jobs:
   link-sub-issue:
+    runs-on: ubuntu-latest
     # Ignore bots, PR comments, and edits; only run on /sub-issue commands
     if: >
       github.event.issue.pull_request == null &&
